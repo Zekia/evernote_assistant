@@ -1,0 +1,6 @@
+evernote3
+requests
+typer[all]
+fastapi
+uvicorn
+python-dotenv
