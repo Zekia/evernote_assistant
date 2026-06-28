@@ -24,15 +24,6 @@ SERVICE_HOST = "sandbox.evernote.com" if EVERNOTE_SANDBOX else "www.evernote.com
 USER_STORE_URL = f"https://{SERVICE_HOST}/edam/user"
 
 
-def _get_note_store(token: str):
-    user_store = _get_user_store()
-    note_store_url = user_store.getNoteStoreUrl(token)
-    transport = THttpClient(note_store_url)
-    transport.setCustomHeaders({"Authorization": f"Bearer {token}"})
-    protocol = TBinaryProtocol(transport)
-    return NoteStore.Client(protocol)
-
-
 def _get_user_store():
     transport = THttpClient(USER_STORE_URL)
     protocol = TBinaryProtocol(transport)
@@ -42,10 +33,17 @@ def _get_user_store():
 class EvernoteClient:
     def __init__(self, token: str | None = None):
         self.token = token or EVERNOTE_ACCESS_TOKEN
+        self._note_store_url: str | None = None
         if self.token and self.token != "skip":
-            self._note_store = _get_note_store(self.token)
-        else:
-            self._note_store = None
+            user_store = _get_user_store()
+            self._note_store_url = user_store.getNoteStoreUrl(self.token)
+
+    def _store(self) -> NoteStore.Client:
+        """Return a fresh NoteStore client. THttpClient connections go stale across calls."""
+        transport = THttpClient(self._note_store_url)
+        transport.setCustomHeaders({"Authorization": f"Bearer {self.token}"})
+        protocol = TBinaryProtocol(transport)
+        return NoteStore.Client(protocol)
 
     def authenticate(self) -> str:
         base_url = f"https://{SERVICE_HOST}/oauth"
@@ -83,7 +81,8 @@ class EvernoteClient:
         access_token = params["oauth_token"][0]
 
         self.token = access_token
-        self._note_store = _get_note_store(access_token)
+        user_store = _get_user_store()
+        self._note_store_url = user_store.getNoteStoreUrl(access_token)
         return access_token
 
     def _wait_for_callback(self) -> str:
@@ -118,11 +117,12 @@ class EvernoteClient:
         }
 
     def list_notebooks(self, with_counts: bool = False) -> list[dict]:
-        notebooks = self._note_store.listNotebooks(self.token)
+        store = self._store()
+        notebooks = store.listNotebooks(self.token)
         counts = {}
         if with_counts:
             count_filter = NoteFilter()
-            result = self._note_store.findNoteCounts(self.token, count_filter, False)
+            result = self._store().findNoteCounts(self.token, count_filter, False)
             counts = result.notebookCounts or {}
         return [
             {
@@ -144,7 +144,8 @@ class EvernoteClient:
             includeNotebookGuid=True,
             includeTagGuids=True,
         )
-        result = self._note_store.findNotesMetadata(self.token, note_filter, offset, limit, spec)
+        store = self._store()
+        result = store.findNotesMetadata(self.token, note_filter, offset, limit, spec)
         tag_map = self._get_tag_map()
         notes = []
         for n in result.notes:
@@ -160,7 +161,8 @@ class EvernoteClient:
         return notes
 
     def get_note(self, note_id: str) -> dict:
-        note = self._note_store.getNote(self.token, note_id, True, False, False, False)
+        store = self._store()
+        note = store.getNote(self.token, note_id, True, False, False, False)
         tag_map = self._get_tag_map()
         tag_names = [tag_map.get(guid, guid) for guid in (note.tagGuids or [])]
         return {
@@ -175,32 +177,34 @@ class EvernoteClient:
 
     def move_note(self, note_id: str, notebook_id: str) -> None:
         note = Note(guid=note_id, notebookGuid=notebook_id)
-        self._note_store.updateNote(self.token, note)
+        self._store().updateNote(self.token, note)
 
     def tag_note(self, note_id: str, tag_names: list[str]) -> None:
-        existing_tags = {t.name: t.guid for t in self._note_store.listTags(self.token)}
+        store = self._store()
+        existing_tags = {t.name: t.guid for t in store.listTags(self.token)}
         tag_guids = []
         for name in tag_names:
             if name in existing_tags:
                 tag_guids.append(existing_tags[name])
             else:
                 from evernote.edam.type.ttypes import Tag
-                new_tag = self._note_store.createTag(self.token, Tag(name=name))
+                new_tag = self._store().createTag(self.token, Tag(name=name))
                 tag_guids.append(new_tag.guid)
         note = Note(guid=note_id, tagGuids=tag_guids)
-        self._note_store.updateNote(self.token, note)
+        self._store().updateNote(self.token, note)
 
     def delete_note(self, note_id: str) -> None:
-        self._note_store.deleteNote(self.token, note_id)
+        self._store().deleteNote(self.token, note_id)
 
     def update_note(self, note_id: str, title: str | None = None, content: str | None = None) -> None:
-        note = self._note_store.getNote(self.token, note_id, True, False, False, False)
+        store = self._store()
+        note = store.getNote(self.token, note_id, True, False, False, False)
         if title:
             note.title = title
         if content:
             note.content = content
-        self._note_store.updateNote(self.token, note)
+        self._store().updateNote(self.token, note)
 
     def _get_tag_map(self) -> dict[str, str]:
-        tags = self._note_store.listTags(self.token)
+        tags = self._store().listTags(self.token)
         return {t.guid: t.name for t in tags}
