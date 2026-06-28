@@ -39,9 +39,13 @@ def _save_token(token: str):
 
 
 def _strip_enml(content: str) -> str:
-    text = re.sub(r"<[^>]+>", "", content)
-    text = re.sub(r"\s+", " ", text).strip()
-    return text
+    text = re.sub(r"<br\s*/?>", "\n", content, flags=re.IGNORECASE)
+    text = re.sub(r"</div>", "\n", text, flags=re.IGNORECASE)
+    text = re.sub(r"</p>", "\n", text, flags=re.IGNORECASE)
+    text = re.sub(r"<li[^>]*>", "• ", text, flags=re.IGNORECASE)
+    text = re.sub(r"<[^>]+>", "", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
 
 
 @app.command()
@@ -121,16 +125,19 @@ def review(
         nb_name = next((nb["name"] for nb in all_notebooks if nb["id"] == note["notebook_id"]), "?")
 
         console.print()
+        note_url = f"https://www.evernote.com/client/web#/notes/{note['id']}?n={note['id']}"
         console.print(Panel(
             f"[bold]{note['title']}[/bold]\n"
             f"Notebook: {nb_name}  |  Tags: {', '.join(note['tags']) or 'none'}\n"
             f"\n{plain_text[:500]}{'...' if len(plain_text) > 500 else ''}",
             title=f"Note {i + 1}/{total}",
+            subtitle=f"[link={note_url}][dim]{note_url}[/dim][/link]",
+            subtitle_align="right",
         ))
 
         console.print(
-            "[k]eep  [o]bsolete  [c]lassify (Claude)  "
-            "[s]ummarize (Claude)  [n]ext  [q]uit"
+            "[bold cyan]k[/] eep  [bold cyan]o[/] bsolete  [bold cyan]c[/] lassify (Claude)  "
+            "[bold cyan]s[/] ummarize (Claude)  [bold cyan]n[/] ext  [bold cyan]q[/] uit"
         )
         action = typer.prompt("Action", default="n")
 
